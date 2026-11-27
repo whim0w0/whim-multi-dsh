@@ -1,0 +1,7 @@
+# Copy this file to config.yaml beside the agent executable, then edit it.
+# The DSH page pairs the agent and supplies A's broker address automatically.
+listenHost: "127.0.0.1"
+listenPort: 12345
+token: "set-this-to-the-same-non-empty-token-as-the-DSH-page"
+node: "B"
+root: "data"
