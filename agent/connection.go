@@ -1,10 +1,8 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
-	"net/url"
 	"strconv"
 	"sync"
 	"time"
@@ -13,79 +11,22 @@ import (
 )
 
 type agentRuntime struct {
-	cfg   agentConfig
-	root  string
-	limit int
-	mu    sync.Mutex
-	stop  context.CancelFunc
-	url   string
+	cfg     agentConfig
+	root    string
+	limit   int
+	relayMu sync.Mutex
 }
 
-func (a *agentRuntime) pair(endpoint string) {
-	a.mu.Lock()
-	if a.url == endpoint {
-		a.mu.Unlock()
-		return
-	}
-	if a.stop != nil {
-		a.stop()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.stop = cancel
-	a.url = endpoint
-	a.mu.Unlock()
-	go a.connectionLoop(ctx, endpoint)
-}
-
-func (a *agentRuntime) connectionLoop(ctx context.Context, endpoint string) {
-	log.Printf("paired with DSH broker %s as node %s", endpoint, a.cfg.Node)
-	for {
-		err := connect(ctx, endpoint, a.cfg.Token, a.cfg.Node, a.root, a.limit)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			log.Printf("connection ended: %v", err)
-		}
-		timer := time.NewTimer(2 * time.Second)
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return
-		case <-timer.C:
-		}
-	}
-}
-
-func connect(ctx context.Context, endpoint, token, node string, root string, limit int) error {
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return err
-	}
-	header := map[string][]string{}
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	closed := make(chan struct{})
-	defer close(closed)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-closed:
-		}
-	}()
-	conn.SetReadLimit(8 << 20)
-	if err = conn.WriteJSON(message{Type: "agent", Token: token, Node: node}); err != nil {
-		return err
-	}
+func (a *agentRuntime) serveRelay(conn *websocket.Conn) error {
+	root, limit := a.root, a.limit
+	var err error
 	incoming := map[string]*incomingFile{}
 	defer cleanupIncoming(incoming)
 	for {
+		// Start the idle timeout after the previous operation, which may run for minutes.
+		if err = conn.SetReadDeadline(time.Now().Add(relayReadTimeout)); err != nil {
+			return err
+		}
 		var m message
 		if err = conn.ReadJSON(&m); err != nil {
 			return err
@@ -95,7 +36,7 @@ func connect(ctx context.Context, endpoint, token, node string, root string, lim
 		}
 		switch m.Type {
 		case "exec":
-			res := run(m, root, limit)
+			res := run(m, root, limit, a.cfg.WindowsShell, a.cfg.IsSandbox)
 			status, exitCode := "failed", "unknown"
 			if res.ExitCode != nil {
 				exitCode = strconv.Itoa(*res.ExitCode)

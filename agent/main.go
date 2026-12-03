@@ -28,15 +28,24 @@ func main() {
 	address := net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.ListenPort))
 	service := &agentRuntime{cfg: cfg, root: root, limit: 256000}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/pair", service.pairHandler)
+	mux.HandleFunc("/relay", service.relayHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	log.Printf("config=%s node=%s root=%s pairing-listener=http://%s", configPath, cfg.Node, root, address)
-	if err = server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("start local pairing listener: %v", err)
+	scheme := "ws"
+	if cfg.TLSCertFile != "" {
+		scheme = "wss"
+	}
+	log.Printf("config=%s node=%s root=%s relay-listener=%s://%s/relay is_sandbox=%t", configPath, cfg.Node, root, scheme, address, cfg.IsSandbox)
+	if cfg.TLSCertFile != "" {
+		err = server.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
+	} else {
+		err = server.ListenAndServe()
+	}
+	if err != nil && err != http.ErrServerClosed {
+		log.Fatalf("start browser relay listener: %v", err)
 	}
 }
 

@@ -17,7 +17,7 @@ const textOutput = {
 }
 
 const nodeParameter = { type: 'string', description: 'Remote node id; omitted when 本地执行 is enabled in the connected browser' } as const
-const fileProjectParameter = { type: 'string', required: true, description: 'Exact current DSH project folder name under the B agent data root' } as const
+const fileProjectParameter = { type: 'string', required: true, description: 'Exact current DSH project folder name under the agent data root' } as const
 const filePathParameter = { type: 'string', required: true, description: 'File path relative to the project folder' } as const
 
 export function registerRemoteTools(tools: Context['tools']) {
@@ -43,7 +43,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_sync',
-    description: 'Synchronize exactly one selected project folder from A to the selected remote node. First inspect whim_remote_projects, choose only the folder relevant to the task, and sync that project name. Files are copied into data/<project> on B; unchanged files are skipped, symlinks are ignored, and files absent on A are not deleted from B. If the DSH browser has 本地执行 enabled, it uses that selected node; otherwise provide a node id from whim_remote_nodes.',
+    description: 'Synchronize exactly one selected project folder from A to the selected remote node. First inspect whim_remote_projects, choose only the folder relevant to the task, and sync that project name. Files are copied into data/<project> on the execution agent; unchanged files are skipped, symlinks are ignored, and files absent on A are preserved on the agent. If the DSH browser has 本地执行 enabled, it uses that selected node; otherwise provide a node id from whim_remote_nodes.',
     parameters: {
       node: nodeParameter,
       project: { type: 'string', required: true, description: 'Exact name of one candidate project folder returned by whim_remote_projects' },
@@ -56,7 +56,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_shell',
-    description: 'Run a shell command on a connected remote computer. project must be the folder name of the current DSH project and match a direct subfolder under the agent data root. If the task needs A-side project files on B, first inspect whim_remote_projects and call whim_remote_sync for only the relevant project. If the DSH browser has 本地执行 enabled, the command uses its selected node; otherwise provide a node id from whim_remote_nodes.',
+    description: 'Run a shell command on a connected remote computer. project must be the folder name of the current DSH project and match a direct subfolder under the agent data root. If the task needs A-side project files on the execution agent, first inspect whim_remote_projects and call whim_remote_sync for only the relevant project. If the DSH browser has 本地执行 enabled, the command uses its selected node; otherwise provide a node id from whim_remote_nodes.',
     parameters: {
       node: nodeParameter,
       project: { type: 'string', required: true, description: 'Folder name of the current DSH project; must exactly match a folder under the agent data root' },
@@ -73,7 +73,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_list',
-    description: 'List files and directories directly on the selected B agent, inside the named DSH project. path is relative to that project and defaults to its root. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
+    description: 'List files and directories directly on the selected execution agent, inside the named DSH project. path is relative to that project and defaults to its root. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
     parameters: {
       node: nodeParameter,
       project: fileProjectParameter,
@@ -87,7 +87,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_read',
-    description: 'Read a UTF-8 text file directly from B, inside the named DSH project. path is relative to that project. Defaults to a 1 MiB limit; maxBytes can raise it up to 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
+    description: 'Read a UTF-8 text file directly from the execution agent, inside the named DSH project. path is relative to that project. Defaults to a 1 MiB limit; maxBytes can raise it up to 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
     parameters: {
       node: nodeParameter,
       project: fileProjectParameter,
@@ -102,7 +102,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_write',
-    description: 'Create or replace a UTF-8 text file directly on B, inside the named DSH project. New files are created by default; existing files are never overwritten unless overwrite=true. Content is limited to 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
+    description: 'Create or replace a UTF-8 text file directly on the execution agent, inside the named DSH project. New files are created by default; existing files are never overwritten unless overwrite=true. Content is limited to 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
     parameters: {
       node: nodeParameter,
       project: fileProjectParameter,
@@ -118,7 +118,7 @@ export function registerRemoteTools(tools: Context['tools']) {
 
   tools.register(defineTool({
     name: 'whim_remote_edit',
-    description: 'Edit a UTF-8 text file directly on B by replacing an exact oldString with newString. The write is rejected if the file changed during editing. If oldString occurs more than once, set replaceAll=true to replace all occurrences. Read limit defaults to 1 MiB and maxBytes is capped at 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
+    description: 'Edit a UTF-8 text file directly on the execution agent by replacing an exact oldString with newString. The write is rejected if the file changed during editing. If oldString occurs more than once, set replaceAll=true to replace all occurrences. Read limit defaults to 1 MiB and maxBytes is capped at 8 MiB. Does not depend on WHIM_DSH_SOURCE_ROOT or remote_sync.',
     parameters: {
       node: nodeParameter,
       project: fileProjectParameter,

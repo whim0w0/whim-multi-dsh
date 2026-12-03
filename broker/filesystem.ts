@@ -8,7 +8,7 @@ import type { FsDirEntry, FsEditOutcome, FsEditRequest, FsInfo, FsPathInfo, FsTa
 import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
-import { isWithinDirectory, validFolderName } from './project-paths.js'
+import { canInferAgentProject, isWithinDirectory, validFolderName } from './project-paths.js'
 import { isNodeConnected, localExecutionSelection, requestFilesystem, sendFilesystemFrame, streamFilesystemRead, syncFileOnNode } from './server.js'
 
 type RemoteMeta = {
@@ -43,7 +43,7 @@ export function withFileToolScope<T>(name: string, workspaceRoot: string | undef
 function refuseHostMutation(displayPath: string): void {
   const scope = fileToolScope.getStore()
   if (scope?.node && scope.mutating) {
-    throw new FsError(`本地执行无法将路径 "${displayPath}" 映射到 B 端工作区`, 'FS_PERMISSION_DENIED')
+    throw new FsError(`本地执行无法将路径 "${displayPath}" 映射到 执行节点工作区`, 'FS_PERMISSION_DENIED')
   }
 }
 
@@ -144,18 +144,25 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
     let workspaceRoot = workspaceBase
     let project = path.basename(workspaceBase)
     let sourceRoot: string | undefined
+    let sourceProjectVerified = false
     if (configured) {
       sourceRoot = await this.sourceRoot()
       const currentProject = await this.findProject(sourceRoot, workspaceBase)
       if (currentProject) {
         workspaceRoot = currentProject.projectPath
         project = currentProject.project
+        sourceProjectVerified = true
       } else if (path.resolve(sourceRoot) === workspaceBase) {
         // Also tolerate a single-project setup whose source root is the project itself.
         workspaceRoot = workspaceBase
         project = path.basename(workspaceBase)
+        sourceProjectVerified = true
       }
     }
+    // DSH also calls ctx.fs outside file tools (for example, while assembling
+    // the working-directory prompt). Neither its process cwd nor an unverified
+    // path outside the configured source root is an agent project.
+    const canMapWorkspace = canInferAgentProject(scope?.workspaceRoot, !!configured, sourceProjectVerified)
 
     let base = path.resolve(cwd || workspaceBase)
     if (cwd && !isWithinDirectory(workspaceRoot, base)) {
@@ -169,8 +176,8 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
     if (isHostAbsolute) sourceCandidate = path.resolve(pathInput)
     else if (!isWindowsAbsolute && !isCrossPlatformPosixAbsolute) sourceCandidate = path.resolve(base, pathInput)
 
-    if (sourceCandidate && isWithinDirectory(workspaceRoot, sourceCandidate)) {
-      if (!validFolderName(project)) throw new FsError(`无法从当前 DSH 工作区确定 B 端项目目录: ${workspaceRoot}`, 'FS_IO_ERROR')
+    if (canMapWorkspace && sourceCandidate && isWithinDirectory(workspaceRoot, sourceCandidate)) {
+      if (!validFolderName(project)) throw new FsError(`无法从当前 DSH 工作区确定 执行节点项目目录: ${workspaceRoot}`, 'FS_IO_ERROR')
       const relative = path.relative(workspaceRoot, sourceCandidate).split(path.sep).join('/')
       const spec: RemoteSpec = { node, project, relative, hostPath: sourceCandidate }
       if (sourceRoot) {
@@ -196,7 +203,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       }
     }
 
-    if (!isHostAbsolute && !isWindowsAbsolute && !isCrossPlatformPosixAbsolute) {
+    if (!isHostAbsolute && !isWindowsAbsolute && !isCrossPlatformPosixAbsolute && canMapWorkspace) {
       throw new FsError(`路径 "${pathInput}" 超出当前 DSH 工作区 "${workspaceRoot}"，已拒绝访问`, 'FS_PERMISSION_DENIED')
     }
 
@@ -229,7 +236,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
         }
       }
       return makeRemoteTarget(enriched, reply)
-    } catch (error) { throw asFsError(error, '无法在 B 端解析该文件路径') }
+    } catch (error) { throw asFsError(error, '无法在 执行节点解析该文件路径') }
   }
 
   async resolve(pathInput: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<FsTarget> {
@@ -302,7 +309,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       const result = await requestFilesystem(meta.node, 'fs-stat', 'fs-stat-result', { project: meta.project, path: meta.relative }) as { info?: RemoteInfo }
       if (signal?.aborted) throw new FsError('stat aborted', 'FS_ABORTED')
       return result.info ? { version: remoteVersion(result.info.version), type: result.info.type, ...(result.info.size !== undefined ? { size: result.info.size } : {}) } : undefined
-    } catch (error) { throw asFsError(error, `无法读取 B 端文件元数据: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法读取 执行节点文件元数据: ${target.displayPath}`) }
   }
 
   async lstat(pathInput: string, opts?: { cwd?: string }, signal?: AbortSignal): Promise<FsPathInfo | undefined> {
@@ -314,7 +321,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       const result = await requestFilesystem(node, 'fs-lstat', 'fs-lstat-result', { project: spec.project, path: spec.relative }) as { info?: FsPathInfo }
       if (signal?.aborted) throw new FsError('lstat aborted', 'FS_ABORTED')
       return result.info ? { version: remoteVersion(result.info.version), type: result.info.type, ...(result.info.size !== undefined ? { size: result.info.size } : {}) } : undefined
-    } catch (error) { throw asFsError(error, `无法检查 B 端路径: ${pathInput}`) }
+    } catch (error) { throw asFsError(error, `无法检查 执行节点路径: ${pathInput}`) }
   }
 
   async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
@@ -421,7 +428,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
           ...(entry.size !== undefined ? { size: entry.size } : {}),
         }
       })
-    } catch (error) { throw asFsError(error, `无法列出 B 端目录: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法列出 执行节点目录: ${target.displayPath}`) }
   }
 
   async writeText(target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome> {
@@ -448,7 +455,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       }
       const result = await requestFilesystem(meta.node, 'fs-write-end', 'fs-write-result', { id: start.id }) as { write: { operation: 'create' | 'update'; version: string; before: string | null } }
       return { operation: result.write.operation, version: remoteVersion(result.write.version), before: result.write.before ?? null, after: normalizeLineEndings(content) }
-    } catch (error) { throw asFsError(error, `无法写入 B 端文件: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法写入 执行节点文件: ${target.displayPath}`) }
   }
 
   async editText(target: FsTarget, edit: FsEditRequest, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome> {
@@ -474,7 +481,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       const content = preserveLineEndings(original, after)
       const outcome = await this.writeText(target, content, { kind: 'replaceIfVersion', version }, signal, sandboxPolicy)
       return { version: outcome.version, before, after }
-    } catch (error) { throw asFsError(error, `无法编辑 B 端文件: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法编辑 执行节点文件: ${target.displayPath}`) }
   }
 
   async patchText(target: FsTarget, hunks: readonly PatchHunk[], expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome> {
@@ -499,7 +506,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
       const content = preserveLineEndings(original, after)
       const outcome = await this.writeText(target, content, { kind: 'replaceIfVersion', version }, signal, sandboxPolicy)
       return { version: outcome.version, before, after }
-    } catch (error) { throw asFsError(error, `无法在 B 端应用文件补丁: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法在 执行节点应用文件补丁: ${target.displayPath}`) }
   }
 
   async deleteFile(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<{ before: string | null }> {
@@ -520,7 +527,7 @@ export class WhimRemoteFileSystem extends SandboxedFileSystem {
         version,
       }) as { delete?: { before?: string | null } }
       return { before: result.delete?.before ?? null }
-    } catch (error) { throw asFsError(error, `无法删除 B 端文件: ${target.displayPath}`) }
+    } catch (error) { throw asFsError(error, `无法删除 执行节点文件: ${target.displayPath}`) }
   }
 
   override async moveFile(...args: Parameters<SandboxedFileSystem['moveFile']>) {

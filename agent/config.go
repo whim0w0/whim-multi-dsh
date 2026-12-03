@@ -11,11 +11,15 @@ import (
 )
 
 type agentConfig struct {
-	ListenHost string `yaml:"listenHost"`
-	ListenPort int    `yaml:"listenPort"`
-	Token      string `yaml:"token"`
-	Node       string `yaml:"node"`
-	Root       string `yaml:"root"`
+	ListenHost   string `yaml:"listenHost"`
+	ListenPort   int    `yaml:"listenPort"`
+	Token        string `yaml:"token"`
+	Node         string `yaml:"node"`
+	Root         string `yaml:"root"`
+	TLSCertFile  string `yaml:"tlsCertFile"`
+	TLSKeyFile   string `yaml:"tlsKeyFile"`
+	WindowsShell string `yaml:"windowsShell"`
+	IsSandbox    bool   `yaml:"is_sandbox"`
 }
 
 func env(key, fallback string) string {
@@ -31,7 +35,7 @@ func loadConfig(executable string) (agentConfig, string, error) {
 	if err != nil {
 		return agentConfig{}, configPath, fmt.Errorf("read agent config %s: %w", configPath, err)
 	}
-	var cfg agentConfig
+	cfg := agentConfig{IsSandbox: true}
 	decoder := yaml.NewDecoder(bytes.NewReader(contents))
 	decoder.KnownFields(true)
 	if err = decoder.Decode(&cfg); err != nil {
@@ -50,6 +54,24 @@ func loadConfig(executable string) (agentConfig, string, error) {
 	}
 	if cfg.ListenPort < 1 || cfg.ListenPort > 65535 {
 		return agentConfig{}, configPath, fmt.Errorf("listenPort in config.yaml must be between 1 and 65535")
+	}
+	cfg.TLSCertFile = strings.TrimSpace(cfg.TLSCertFile)
+	cfg.TLSKeyFile = strings.TrimSpace(cfg.TLSKeyFile)
+	if (cfg.TLSCertFile == "") != (cfg.TLSKeyFile == "") {
+		return agentConfig{}, configPath, fmt.Errorf("config.yaml must set both tlsCertFile and tlsKeyFile to enable TLS")
+	}
+	if cfg.TLSCertFile != "" {
+		dir := filepath.Dir(configPath)
+		if !filepath.IsAbs(cfg.TLSCertFile) {
+			cfg.TLSCertFile = filepath.Join(dir, cfg.TLSCertFile)
+		}
+		if !filepath.IsAbs(cfg.TLSKeyFile) {
+			cfg.TLSKeyFile = filepath.Join(dir, cfg.TLSKeyFile)
+		}
+	}
+	cfg.WindowsShell = strings.ToLower(strings.TrimSpace(cfg.WindowsShell))
+	if cfg.WindowsShell != "" && cfg.WindowsShell != "powershell" && cfg.WindowsShell != "cmd" {
+		return agentConfig{}, configPath, fmt.Errorf("config.yaml windowsShell must be powershell or cmd")
 	}
 	cfg.Node = strings.TrimSpace(cfg.Node)
 	cfg.Root = strings.TrimSpace(cfg.Root)

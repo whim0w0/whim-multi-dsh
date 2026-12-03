@@ -1,4 +1,6 @@
 /whim-multi-dsh-agent
 /whim-multi-dsh-agent.exe
+/whim-multi-dsh-shell-test.exe
 /config.yaml
 /data/
+/tls/

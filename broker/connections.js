@@ -3,15 +3,19 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 
 export const FILE_CHUNK_BYTES = 256 * 1024
 const MAX_FRAME = 8 * 1024 * 1024
-const NODE_DISCONNECT_GRACE_MS = 5000
+// Ping each peer every 25s; terminate peers that miss the next heartbeat.
+const HEARTBEAT_MS = 25000
 
 const pending = new Map()
 const nodes = new Map()
-const nodeRemovalTimers = new Map()
 const controllers = new Set()
-let activeController
+// Local execution belongs to a live controller socket, not just its client ID.
+// A page may disappear before its release frame or close code reaches us.
+let executionControllerId
+let executionControllerSocket
 let localExecutionIntent = { enabled: false, node: '' }
 let server
+let heartbeat
 let sharedToken = ''
 
 function sameSecret(a, b) {
@@ -38,20 +42,15 @@ function publishNodes() {
 }
 
 function removeNode(id, ws) {
-  if (nodes.get(id) !== ws) return
   for (const [rid, item] of pending) {
-    if (item.node !== id) continue
+    if (item.socket !== ws) continue
     clearTimeout(item.timer)
     item.reject(new Error(`Remote node "${id}" disconnected`))
     pending.delete(rid)
   }
-  clearTimeout(nodeRemovalTimers.get(id))
-  nodeRemovalTimers.set(id, setTimeout(() => {
-    nodeRemovalTimers.delete(id)
-    if (nodes.get(id) !== ws) return
-    nodes.delete(id)
-    publishNodes()
-  }, NODE_DISCONNECT_GRACE_MS))
+  if (nodes.get(id) !== ws) return
+  nodes.delete(id)
+  publishNodes()
 }
 
 function registerPeer(ws, message) {
@@ -59,12 +58,10 @@ function registerPeer(ws, message) {
     ws.close(1008, 'Unauthorized')
     return
   }
-  if (message.type === 'agent' && typeof message.node === 'string' && /^[\w.-]{1,64}$/.test(message.node)) {
+  if (message.type === 'relay-agent' && typeof message.node === 'string' && /^[\w.-]{1,64}$/.test(message.node)) {
     const node = message.node
-    clearTimeout(nodeRemovalTimers.get(node))
-    nodeRemovalTimers.delete(node)
     nodes.get(node)?.close(4001, 'Replaced')
-    ws.role = 'agent'
+    ws.role = 'relay-agent'
     ws.node = node
     nodes.set(node, ws)
     send(ws, { type: 'ready', node })
@@ -76,7 +73,7 @@ function registerPeer(ws, message) {
     ws.clientId = message.clientId
     controllers.add(ws)
     send(ws, { type: 'nodes', nodes: listNodes() })
-    applyControllerState(ws, message)
+    applyControllerState(ws, message, true)
     return
   }
   ws.close(1008, 'Invalid role')
@@ -84,7 +81,7 @@ function registerPeer(ws, message) {
 
 function handleAgentReply(ws, message) {
   const request = pending.get(message.id)
-  if (!request || request.node !== ws.node) return
+  if (!request || request.socket !== ws || nodes.get(ws.node) !== ws) return
   if (request.onMessage) {
     request.onMessage(message)
     return
@@ -109,22 +106,29 @@ function onMessage(ws, raw) {
   } catch {
     return
   }
+  if (!message || typeof message !== 'object') return
   if (!ws.role) {
     registerPeer(ws, message)
   } else if (ws.role === 'controller' && message.type === 'controller-state') {
     applyControllerState(ws, message)
-  } else if (ws.role === 'agent' && typeof message.id === 'string') {
+  } else if (ws.role === 'relay-agent' && typeof message.id === 'string') {
     handleAgentReply(ws, message)
   }
 }
 
-function applyControllerState(ws, m) {
+function applyControllerState(ws, m, initial = false) {
   const node = typeof m.node === 'string' ? m.node : ''
   const requested = m.enabled === true && Boolean(node)
   const enabled = requested && isNodeConnected(node)
-  if (activeController === ws || requested || !activeController) {
+  if (m.requireOnline === true && !enabled) {
+    send(ws, { type: 'local-state', enabled: false, node: '', nodes: listNodes() })
+    return
+  }
+  const clearsSelectedNode = !initial && !requested && node === localExecutionIntent.node
+  if (requested || !executionControllerId || executionControllerId === ws.clientId || clearsSelectedNode) {
     localExecutionIntent = { enabled: requested, node: requested ? node : '' }
-    activeController = enabled ? ws : undefined
+    executionControllerId = requested ? ws.clientId : undefined
+    executionControllerSocket = requested ? ws : undefined
   }
   ws.localEnabled = enabled
   ws.node = node
@@ -132,7 +136,7 @@ function applyControllerState(ws, m) {
 }
 
 export function chooseNode(node) {
-  const target = preferredNode() || node
+  const target = localExecutionSelection() || node
   if (!target) throw Error('No node selected. Enable 本地执行 in the DSH browser or provide a node id.')
   return exactNode(target)
 }
@@ -144,7 +148,7 @@ export function waitForAgent(ws, node, id, expected, payload, timeoutMs) {
       pending.delete(id)
       reject(new Error(`Timed out waiting for ${expected} from node "${node}"`))
     }, timeoutMs)
-    pending.set(id, { node, expected, timer, resolve, reject })
+    pending.set(id, { socket: ws, expected, timer, resolve, reject })
     if (payload) ws.send(JSON.stringify(payload), error => {
       if (!error) return
       clearTimeout(timer)
@@ -192,7 +196,7 @@ export function streamFilesystemRead(node, payload, signal) {
   }
   const abort = () => finish(Object.assign(new Error('remote file read aborted'), { name: 'AbortError' }))
   const item = {
-    node,
+    socket: ws,
     timer: undefined,
     onMessage(message) {
       touch()
@@ -237,12 +241,21 @@ export function streamFilesystemRead(node, payload, signal) {
 
 function attachBrokerConnection(ws) {
   ws.role = null
+  ws.alive = true
+  ws.on('pong', () => { ws.alive = true })
+  ws.on('error', () => ws.terminate())
   ws.on('message', raw => onMessage(ws, raw))
   ws.on('close', () => {
-    if (ws.role === 'agent') removeNode(ws.node, ws)
+    if (ws.role === 'relay-agent') removeNode(ws.node, ws)
     if (ws.role === 'controller') {
       controllers.delete(ws)
-      if (activeController === ws) activeController = undefined
+      // pagehide is best effort; ordinary close and heartbeat termination must
+      // release this socket's selection too. Ignore a superseded socket closing.
+      if (executionControllerSocket === ws) {
+        executionControllerId = undefined
+        executionControllerSocket = undefined
+        localExecutionIntent = { enabled: false, node: '' }
+      }
     }
   })
 }
@@ -255,6 +268,18 @@ export function startConnections(token) {
   sharedToken = typeof token === 'string' ? token.trim() : ''
   server = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME })
   server.on('connection', attachBrokerConnection)
+  heartbeat = setInterval(() => {
+    for (const ws of server.clients) {
+      if (ws.readyState !== WebSocket.OPEN) continue
+      if (!ws.alive) {
+        ws.terminate()
+        continue
+      }
+      ws.alive = false
+      ws.ping()
+    }
+  }, HEARTBEAT_MS)
+  heartbeat.unref()
   return server
 }
 
@@ -279,11 +304,12 @@ export function setBrokerToken(token) {
 export function closeBroker() {
   const closing = server
   server = undefined
+  clearInterval(heartbeat)
+  heartbeat = undefined
   sharedToken = ''
-  activeController = undefined
+  executionControllerId = undefined
+  executionControllerSocket = undefined
   localExecutionIntent = { enabled: false, node: '' }
-  for (const timer of nodeRemovalTimers.values()) clearTimeout(timer)
-  nodeRemovalTimers.clear()
   if (!closing) return
   for (const ws of closing.clients) ws.close(1001, 'Broker stopped')
   closing.close()

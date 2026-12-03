@@ -14,6 +14,16 @@ export function isWithinDirectory(root, candidate) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
 }
 
+/** Only a session workspace or a verified source project may name an agent project.
+ * An ambient process cwd is not a user project, even if it has a valid basename.
+ * @param {string | undefined} sessionWorkspace
+ * @param {boolean} sourceRootConfigured
+ * @param {boolean} sourceProjectVerified
+ */
+export function canInferAgentProject(sessionWorkspace, sourceRootConfigured, sourceProjectVerified) {
+  return sourceRootConfigured ? sourceProjectVerified : !!sessionWorkspace?.trim()
+}
+
 export function validateRemotePath(project, relative, allowRoot = false) {
   if (!validFolderName(project)) throw new Error('project must be one folder name')
   if (allowRoot && (relative === undefined || relative === '' || relative === '.')) return ''

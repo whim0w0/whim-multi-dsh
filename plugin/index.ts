@@ -116,15 +116,15 @@ function registerExecutionContext(ctx: Context) {
 function executionModeContext(state: ReturnType<typeof localExecutionState>) {
   if (!state.enabled) return [
     'whim-multi-dsh execution mode: LOCAL EXECUTION IS OFF.',
-    "For ordinary project file operations, use DSH's normal A-side workspace tools. Do not assume work should run on B. If the user explicitly requests B, use the whim_remote_* tools and select a connected node.",
+    "For ordinary project file operations, use DSH's normal A-side workspace tools. If the user explicitly requests an execution node, use the whim_remote_* tools with that node.",
   ].join('\n')
   if (!state.connected) return [
-    `whim-multi-dsh execution mode: LOCAL EXECUTION IS ON for B node "${state.node}", but that node is currently disconnected.`,
-    'Do not call DSH built-in file tools while the selected node is disconnected, because they could use A. Do not fall back to A or modify A-side files as a substitute. Wait for B to reconnect or explain that the selected execution node is unavailable.',
+    `whim-multi-dsh execution mode: LOCAL EXECUTION IS ON. The browser relay to execution node "${state.node}" is currently disconnected.`,
+    'Wait for the browser relay to reconnect or explain that the selected execution node is unavailable. Preserve the A-side files and the selected execution node.',
   ].join('\n')
   return [
-    `whim-multi-dsh execution mode: LOCAL EXECUTION IS ON. The selected execution node is "${state.node}" (computer B).`,
-    "All normal project file operations must use DSH's built-in read/write/edit tools; this plugin routes those tools to B. This routing is automatic and is not a separate tool call named 'local execution'. Use whim_remote_shell for shell commands, and whim_remote_list/read/write/edit for explicit paths relative to the B project folder.",
-    'Treat A and B as separate filesystems. Do not silently fall back to A or sync the whole project; use whim_remote_sync only when the user asks to copy A-side project files to B.',
+    `whim-multi-dsh execution mode: LOCAL EXECUTION IS ON. The selected execution node is "${state.node}".`,
+    "Use DSH's built-in read/write/edit tools for normal project file operations. The plugin routes them through the browser to the selected node. Use whim_remote_shell for shell commands, and whim_remote_list/read/write/edit for explicit paths relative to the agent project folder.",
+    'Use the selected node for execution. Use whim_remote_sync only when the user asks to copy A-side project files to the agent.',
   ].join('\n')
 }

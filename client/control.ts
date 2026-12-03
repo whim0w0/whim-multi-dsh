@@ -4,12 +4,13 @@ import { isLocalExecutionActive, type Connection, type HostConfigForm, type Sett
 
 type ControlProps = { connection: Connection; hostConfigForm?: HostConfigForm }
 
-function Button(props: { children?: string; onClick: () => void; active?: boolean; title?: string }) {
+function Button(props: { children?: string; onClick: () => void; active?: boolean; disabled?: boolean; title?: string }) {
   return h('button', {
     type: 'button',
     className: `wm-button${props.active ? ' wm-button-active' : ''}`,
     onClick: props.onClick,
     title: props.title,
+    disabled: props.disabled,
   }, props.children)
 }
 
@@ -57,9 +58,6 @@ function SettingsDialog({ connection, hostConfigForm, view, onClose }: DialogPro
   const configHint = hostState?.status === 'ready' && hostState.writable
     ? '保存时也会写入 A 端插件 token 配置。'
     : 'A 端配置服务未就绪，保存暂不可用。'
-  let status = view.settings.token ? '正在配对 B 端代理…' : '填写 B 端地址和共享令牌后自动配对'
-  if (view.connected) status = `已连接，发现 ${view.nodes.length} 个执行节点`
-
   return createPortal(h('div', {
     className: 'wm-backdrop',
     onMouseDown: (event: MouseEvent) => { if (event.target === event.currentTarget) onClose() },
@@ -70,58 +68,67 @@ function SettingsDialog({ connection, hostConfigForm, view, onClose }: DialogPro
         h('button', { type: 'button', className: 'wm-close', onClick: onClose, 'aria-label': '关闭' }, '×'),
       ),
       h(Field, {
-        label: 'B 端代理地址', value: draft.agentAddress, placeholder: '127.0.0.1 或主机名',
+        label: '执行代理地址', value: draft.agentAddress, placeholder: '127.0.0.1 或 wss://代理主机',
         onChange: value => edit('agentAddress', value),
       }),
       h(Field, {
-        label: 'B 端代理端口', type: 'number', value: draft.agentPort, placeholder: '12345',
+        label: '执行代理端口', type: 'number', value: draft.agentPort, placeholder: '12345',
         onChange: value => edit('agentPort', value),
       }),
       h(Field, {
-        label: '共享令牌', type: 'password', value: draft.token, placeholder: '与 B 的 config.yaml 相同，长度不限',
+        label: '共享令牌', type: 'password', value: draft.token, placeholder: '与代理 config.yaml 中的 token 相同',
         onChange: value => edit('token', value),
       }),
-      h('label', { className: 'wm-field' },
-        h('span', null, '执行节点'),
-        h('select', {
-          value: draft.node,
-          onChange: (event: ChangeEvent<HTMLSelectElement>) => edit('node', event.currentTarget.value),
-        },
-          h('option', { value: '' }, view.nodes.length ? '选择已连接节点' : '等待代理连接'),
-          ...view.nodes.map(id => h('option', { key: id, value: id }, id)),
-        ),
-      ),
-      h('div', { className: `wm-state${view.error ? ' wm-error' : ''}` }, view.error || status),
-      h('div', { className: 'wm-hint' }, `A 端地址自动使用当前 DSH 页面：${location.host}/whim-agent；${configHint}`),
+      view.error && h('div', { className: 'wm-state wm-error' }, view.error),
+      h('div', { className: 'wm-hint' }, `保存后点击「本地执行」连接代理。${configHint}`),
       h('footer', { className: 'wm-actions' },
-        h(Button, { onClick: connection.connect }, '重新连接'),
-        h(Button, { onClick: save, active: true }, '保存并连接'),
+        h(Button, { onClick: save, active: true }, '保存'),
       ),
     ),
+  ), document.body)
+}
+
+function ConnectionDialog({ waiting, error, onClose }: { waiting: boolean; error: string; onClose: () => void }) {
+  const title = waiting ? '等待连接' : '连接失败'
+  return createPortal(h('div', { className: 'wm-backdrop' },
+    h('section', {
+      className: 'wm-dialog wm-connection-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': title,
+      onKeyDown: event => { if (event.key === 'Escape') onClose() },
+    },
+    h('strong', null, title),
+    h('div', { className: `wm-state${waiting ? '' : ' wm-error'}`, role: 'status' }, waiting ? '正在连接执行代理，最多等待 10 秒。' : error),
+    h('footer', { className: 'wm-actions' },
+      h('button', { type: 'button', className: 'wm-button', autoFocus: true, onClick: onClose }, waiting ? '取消' : '关闭'),
+    )),
   ), document.body)
 }
 
 export function LocalExecutionControl({ connection, hostConfigForm }: ControlProps) {
   const view = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const [open, setOpen] = useState(false)
-  const { enabled, node, token } = view.settings
+  const [showConnection, setShowConnection] = useState(false)
+  const { enabled, node } = view.settings
   const active = isLocalExecutionActive(view)
-  let status = token ? '重连中' : '未配置'
-  if (view.connected) status = active ? node : '已连接'
+  const label = enabled && node ? node : '本地执行'
+  useEffect(() => { if (enabled) setShowConnection(false) }, [enabled])
 
   function toggle() {
-    if (!connection.toggle()) setOpen(true)
+    if (connection.toggle()) setShowConnection(!enabled)
+    else setOpen(true)
   }
 
   return h('span', { className: 'wm-wrap' },
     h('span', { className: 'wm-controls' },
       h(Button, {
-        onClick: toggle, active: enabled,
+        onClick: toggle, active: enabled, disabled: view.waiting,
         title: enabled ? `本地执行已开启：${node}${active ? '' : '（等待连接）'}` : '连接并启用本地执行',
-      }, `${enabled ? '●' : '○'} 本地执行`),
-      h(Button, { onClick: () => setOpen(true), title: '配置 B 端代理地址和端口' }, '⚙'),
-      h('span', { className: `wm-status${view.connected ? ' wm-status-on' : ''}` }, status),
+      }, `${enabled ? '●' : '○'} ${label}`),
+      h(Button, { onClick: () => setOpen(true), disabled: view.waiting, title: '配置执行代理地址和端口' }, '⚙'),
     ),
     open && h(SettingsDialog, { connection, hostConfigForm, view, onClose: () => setOpen(false) }),
+    showConnection && !enabled && (view.waiting || view.error) && h(ConnectionDialog, {
+      waiting: view.waiting, error: view.error,
+      onClose: () => { connection.cancelActivation(); setShowConnection(false) },
+    }),
   )
 }

@@ -69,7 +69,7 @@ func logFileAction(action string, m message, status, detail string) {
 }
 
 func resolveFilesystemPath(m message, root string) message {
-	project, projectDir, target, err := fsPath(root, m.Project, m.Path, false)
+	project, projectDir, target, err := fsPathExisting(root, m.Project, m.Path, false)
 	if err != nil {
 		return fsPathError(m, "fs-resolved", err)
 	}
@@ -84,7 +84,10 @@ func resolveFilesystemPath(m message, root string) message {
 }
 
 func filesystemStat(m message, root string) message {
-	project, _, target, err := fsPath(root, m.Project, m.Path, false)
+	project, _, target, err := fsPathExisting(root, m.Project, m.Path, false)
+	if os.IsNotExist(err) {
+		return message{Type: "fs-stat-result", ID: m.ID}
+	}
 	if err != nil {
 		return fsPathError(m, "fs-stat-result", err)
 	}
@@ -97,7 +100,10 @@ func filesystemStat(m message, root string) message {
 }
 
 func filesystemLstat(m message, root string) message {
-	_, _, target, err := fsPath(root, m.Project, m.Path, true)
+	_, _, target, err := fsPathExisting(root, m.Project, m.Path, true)
+	if os.IsNotExist(err) {
+		return message{Type: "fs-lstat-result", ID: m.ID}
+	}
 	if err != nil {
 		return fsPathError(m, "fs-lstat-result", err)
 	}
@@ -109,7 +115,7 @@ func filesystemLstat(m message, root string) message {
 }
 
 func filesystemList(m message, root string) message {
-	_, _, target, err := fsPath(root, m.Project, m.Path, false)
+	_, _, target, err := fsPathExisting(root, m.Project, m.Path, false)
 	if err != nil {
 		return fsPathError(m, "fs-list-result", err)
 	}
@@ -159,7 +165,7 @@ func filesystemRead(m message, root string, conn *websocket.Conn) (retErr error)
 		code = response.Code
 		return conn.WriteJSON(response)
 	}
-	_, _, target, err := fsPath(root, m.Project, m.Path, false)
+	_, _, target, err := fsPathExisting(root, m.Project, m.Path, false)
 	if err != nil {
 		return fail(fsPathError(m, "fs-read-error", err))
 	}

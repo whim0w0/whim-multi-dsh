@@ -40,20 +40,6 @@ const css = `
   color: #79aaff;
 }
 
-.wm-status {
-  font-size: 10px;
-  opacity: .58;
-  max-width: 90px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wm-status-on {
-  color: #68c98b;
-  opacity: .95;
-}
-
 .wm-backdrop {
   position: fixed;
   inset: 0;
@@ -88,6 +74,19 @@ const css = `
   gap: 8px;
 }
 
+.wm-actions {
+  justify-content: flex-end;
+}
+
+.wm-connection-dialog {
+  width: min(320px,100%);
+}
+
+.wm-button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
 .wm-close {
   border: 0;
   background: transparent;
@@ -102,7 +101,7 @@ const css = `
   font-size: 12px;
 }
 
-.wm-field input,.wm-field select {
+.wm-field input {
   box-sizing: border-box;
   width: 100%;
   border: 1px solid rgba(127,127,127,.3);

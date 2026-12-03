@@ -1,6 +1,6 @@
 {
   "name": "whim-multi-dsh",
-  "version": "0.1.7",
+  "version": "0.1.11",
   "private": false,
   "main": "./dist/host.js",
   "type": "module",

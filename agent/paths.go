@@ -89,6 +89,16 @@ func safeSyncTarget(projectDir, relative string, createParents bool) (string, er
 }
 
 func fsPath(root string, project, requested string, allowFinalSymlink bool) (string, string, string, error) {
+	return fsPathWithCreate(root, project, requested, allowFinalSymlink, true)
+}
+
+// Path resolution and read-only probes do not create a project.
+// An explicit write or sync still creates the project when required.
+func fsPathExisting(root string, project, requested string, allowFinalSymlink bool) (string, string, string, error) {
+	return fsPathWithCreate(root, project, requested, allowFinalSymlink, false)
+}
+
+func fsPathWithCreate(root string, project, requested string, allowFinalSymlink, create bool) (string, string, string, error) {
 	if project == "" {
 		if !filepath.IsAbs(requested) {
 			return "", "", "", fmt.Errorf("remote path must be absolute")
@@ -108,8 +118,12 @@ func fsPath(root string, project, requested string, allowFinalSymlink bool) (str
 			requested = ""
 		}
 	}
-	projectDir, err := projectDirectory(root, project, true)
-	if err != nil {
+	projectDir, err := projectDirectory(root, project, create)
+	if !create && os.IsNotExist(err) && validProject(project) {
+		// Resolve a missing project lexically. The first write will create and
+		// revalidate the directory; a mere lookup must not create it.
+		projectDir = filepath.Join(root, project)
+	} else if err != nil {
 		return "", "", "", err
 	}
 	if requested == "." {
